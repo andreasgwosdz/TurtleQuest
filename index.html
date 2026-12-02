@@ -230,7 +230,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if(!keys[k]) pressed[k] = true;
   keys[k] = true;
-  if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k)) e.preventDefault();
+  if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k) || (k === 'tab' && state === 'shop')) e.preventDefault();
   // Hack: Ctrl+H (bzw. Cmd+H, falls der Browser es durchlässt) öffnet im Startbildschirm die Levelauswahl
   if(k === 'h' && (e.ctrlKey || e.metaKey) && state === 'title'){ e.preventDefault(); hackOpen = true; hackSel = levelIdx; }
 });
@@ -671,8 +671,32 @@ let liquid = [], grid, player, turtle, enemies, projs, parts, pickups, floats, e
 let fieldP, fieldT, fieldTimer = 0, shake = 0, bg = null, msg = null, deadReason = '';
 let stats = {kills:0, time:0, retries:0};
 // Goldmünzen & Verbesserungen (gelten für den ganzen Spieldurchlauf)
-let run = newRun(), shopSel = 0, shopFlash = 0;
-function newRun(){ return {gold:0, goldAtStart:0, totalGold:0, up:{hp:0, dmg:0, speed:0, special:0, turtle:0, bite:0}}; }
+let run = newRun(), shopSel = 0, shopFlash = 0, shopTab = 0, eqSel = 0;
+function newRun(){ return {gold:0, goldAtStart:0, totalGold:0, up:{hp:0, dmg:0, speed:0, special:0, turtle:0, bite:0}, eq:[]}; }
+// Ausrüstung: jedes Teil einmal kaufbar, gilt für den ganzen Spieldurchlauf
+const EQUIP = [
+  {id:'helm',     icon:'🪖', name:'Eisenhelm',         cost:14, desc:'+1 maximales Leben'},
+  {id:'plate',    icon:'🛡️', name:'Ritterrüstung',     cost:26, desc:'+2 maximales Leben, aber etwas langsamer'},
+  {id:'boots',    icon:'👢', name:'Flinke Stiefel',    cost:16, desc:'Du läufst schneller'},
+  {id:'gloves',   icon:'🧤', name:'Krafthandschuhe',   cost:28, desc:'+1 Schaden bei jedem Angriff'},
+  {id:'whet',     icon:'🗡️', name:'Schleifstein',      cost:20, desc:'Du greifst schneller an'},
+  {id:'fire',     icon:'🔥', name:'Feuerring',         cost:24, desc:'Deine Treffer setzen Gegner 3 Sekunden in Brand'},
+  {id:'ice',      icon:'❄️', name:'Frostring',         cost:20, desc:'Deine Treffer verlangsamen Gegner'},
+  {id:'storm',    icon:'⚡', name:'Gewitteramulett',   cost:24, desc:'Jeder 4. Angriff schleudert einen Blitz auf einen Gegner'},
+  {id:'thorns',   icon:'🌵', name:'Dornenrüstung',     cost:15, desc:'Gegner, die dich berühren, nehmen 2 Schaden'},
+  {id:'cape',     icon:'🧥', name:'Schattenumhang',    cost:12, desc:'Nach einem Treffer bist du länger unverwundbar'},
+  {id:'hourglass',icon:'⏳', name:'Sanduhr',           cost:22, desc:'Deine Spezialfähigkeit ist schneller bereit'},
+  {id:'vamp',     icon:'💍', name:'Vampirring',        cost:22, desc:'Jeder 5. besiegte Gegner heilt dich um 1'},
+  {id:'phoenix',  icon:'🪶', name:'Phönixfeder',       cost:35, desc:'Einmal pro Level: statt besiegt zu werden, machst du mit 2 Leben weiter'},
+  {id:'luck',     icon:'🍀', name:'Glücksklee',        cost:12, desc:'Gegner lassen doppelt so oft Herzen fallen'},
+  {id:'magnet',   icon:'🧲', name:'Goldmagnet',        cost:8,  desc:'Münzen fliegen von weit her zu dir'},
+  {id:'purse',    icon:'💰', name:'Goldbeutel',        cost:18, desc:'Jeder besiegte Gegner lässt 1 Münze mehr fallen'},
+  {id:'thelm',    icon:'⛑️', name:'Schiggys Helm',     cost:15, desc:'+2 maximales Leben für Schiggy'},
+  {id:'spikes',   icon:'🦔', name:'Stachelpanzer',     cost:14, desc:'Gegner, die Schiggy berühren, nehmen 2 Schaden'},
+  {id:'skates',   icon:'🛼', name:'Schiggys Rollschuhe',cost:10, desc:'Schiggy läuft schneller'},
+  {id:'salad',    icon:'🥬', name:'Salatvorrat',       cost:18, desc:'Schiggy heilt sich alle 10 Sekunden um 1'},
+];
+const hasEq = id => run.eq.includes(id);
 const COIN_DROP = {slime:2, bat:1, skel:3, orc:5, ghost:2, spider:2, boss:25};
 const UPGRADES = [
   {key:'hp',      icon:'heart',  name:'Lebenskraft',  max:6, base:8,  desc:()=>'+1 maximales Leben'},
@@ -685,9 +709,10 @@ const UPGRADES = [
 const upName = u => typeof u.name === 'function' ? u.name() : u.name;
 const upCost = u => Math.round(u.base * (1 + 0.75*run.up[u.key]));
 // abgeleitete Werte
-function heroSpeed(){ return HEROES[heroIdx].speed + 0.2*run.up.speed; }
-function atkCd(base){ return Math.round(base * (1 - 0.1*run.up.speed)); }
-function specialCd(){ return Math.round(SPECIALS[HEROES[heroIdx].special].cd * (1 - 0.12*run.up.special)); }
+function heroSpeed(){ return HEROES[heroIdx].speed + 0.2*run.up.speed + (hasEq('boots') ? 0.35 : 0) - (hasEq('plate') ? 0.15 : 0); }
+function atkCd(base){ return Math.round(base * (1 - 0.1*run.up.speed) * (hasEq('whet') ? 0.85 : 1)); }
+function specialCd(){ return Math.round(SPECIALS[HEROES[heroIdx].special].cd * (1 - 0.12*run.up.special) * (hasEq('hourglass') ? 0.75 : 1)); }
+function dmgBonus(){ return run.up.dmg + (hasEq('gloves') ? 1 : 0); }
 function heroWeapon(h = HEROES[heroIdx]){ return Object.assign({}, WEAPONS[h.weapon], h.wmod || {}); }
 
 // grid: 0 = Boden, 1 = Wand, 2 = Lava/Wasser
@@ -789,10 +814,10 @@ function loadLevel(i){
   }
   const Hh = HEROES[heroIdx];
   run.gold = run.goldAtStart;
-  const php = Hh.hp + run.up.hp, thp = 5 + run.up.turtle;
+  const php = Hh.hp + run.up.hp + (hasEq('helm') ? 1 : 0) + (hasEq('plate') ? 2 : 0), thp = 5 + run.up.turtle + (hasEq('thelm') ? 2 : 0);
   player = {x:ps.x, y:ps.y, r:11, hp:php, maxhp:php, face:0, cd:0, scd:0, inv:0, kx:0, ky:0,
-            anim:0, swing:0, swingMax:1, spin:0, blocking:false, moving:false, dash:0, dashHit:null, bubble:0};
-  turtle = {x:ts.x, y:ts.y, r:10, hp:thp, maxhp:thp, inv:0, shell:false, face:0, anim:0, kx:0, ky:0, moving:false, bite:0, biteCd:0, biteFace:0};
+            anim:0, swing:0, swingMax:1, spin:0, blocking:false, moving:false, dash:0, dashHit:null, bubble:0, atkN:0, kills:0, revived:false};
+  turtle = {x:ts.x, y:ts.y, r:10, hp:thp, maxhp:thp, inv:0, shell:false, face:0, anim:0, kx:0, ky:0, moving:false, bite:0, biteCd:0, biteFace:0, regen:0};
   exitOpen = false; fieldTimer = 0; shake = 0;
   // ein paar Münzen liegen verstreut im Level
   const free = [];
@@ -880,13 +905,21 @@ function damageEnemy(e, dmg, kx, ky){
     track('kills'); track('k_' + e.kind); if(e.kind === 'boss') track(e.final ? 'boss2' : 'boss1');
     burst(e.x, e.y, '#ffffff', 14, 3.5, 30, 3);
     if(e.kind === 'boss') { burst(e.x, e.y, '#c34dff', 60, 6, 60, 4); shake = 14; }
-    for(let c=0;c<(COIN_DROP[e.kind]||1);c++){ const a = Math.random()*6.283, sp = rand(1,3) * (e.kind === 'boss' ? 1.8 : 1);
+    if(hasEq('vamp') && ++player.kills % 5 === 0 && player.hp < player.maxhp){ player.hp++; floatText(player.x, player.y-22, '+1', '#ff7b9c'); }
+    const coins = (COIN_DROP[e.kind]||1) + (hasEq('purse') ? (e.kind === 'boss' ? 10 : 1) : 0);
+    for(let c=0;c<coins;c++){ const a = Math.random()*6.283, sp = rand(1,3) * (e.kind === 'boss' ? 1.8 : 1);
       pickups.push({type:'coin', x:e.x, y:e.y, t:Math.random()*60, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, delay:25}); }
     if(e.kind !== 'boss'){
-      if(Math.random() < 0.13) pickups.push({type:'heart', x:e.x, y:e.y, t:0});
+      if(Math.random() < (hasEq('luck') ? 0.26 : 0.13)) pickups.push({type:'heart', x:e.x, y:e.y, t:0});
       else if(turtle.hp < turtle.maxhp && Math.random() < 0.1) pickups.push({type:'salad', x:e.x, y:e.y, t:0});
     }
   }
+}
+// Ausrüstungs-Effekte bei Treffern mit Waffe oder Spezialfähigkeit
+function eqHit(e){
+  if(e.hp <= 0) return;
+  if(hasEq('fire')) e.burn = 180;
+  if(hasEq('ice')) e.slow = Math.max(e.slow || 0, CHILL_TIME);
 }
 function meleeHit(range, arc, dmg, kb, stun=0){
   const P = player; let any = false;
@@ -895,7 +928,7 @@ function meleeHit(range, arc, dmg, kb, stun=0){
     if(d > range) continue;
     const a = Math.atan2(e.y-P.y, e.x-P.x);
     if(arc < 6.2 && angDiff(a, P.face) > arc/2 && d > 6) continue;
-    damageEnemy(e, dmg, Math.cos(a)*kb, Math.sin(a)*kb); any = true;
+    damageEnemy(e, dmg, Math.cos(a)*kb, Math.sin(a)*kb); eqHit(e); any = true;
     if(stun && e.hp > 0) e.stun = Math.max(e.stun, e.kind === 'boss' ? 10 : stun);
   }
   // Pfeile mit der Klinge zerschlagen
@@ -914,9 +947,14 @@ function hurtPlayer(dmg, sx, sy){
   const P = player;
   if(P.inv > 0 || P.dash > 0 || P.bubble > 0 || state !== 'play') return false;
   const a = Math.atan2(P.y-sy, P.x-sx);
-  P.hp -= dmg; P.inv = 60; P.kx += Math.cos(a)*5; P.ky += Math.sin(a)*5;
+  P.hp -= dmg; P.inv = hasEq('cape') ? 105 : 60; P.kx += Math.cos(a)*5; P.ky += Math.sin(a)*5;
   shake = 8; SFX.hurt(); burst(P.x, P.y, '#ff4d4d', 10, 3, 25);
   floatText(P.x, P.y-20, '-'+dmg, '#ff6b6b');
+  if(P.hp <= 0 && hasEq('phoenix') && !P.revived){
+    P.revived = true; P.hp = Math.min(2, P.maxhp); P.inv = 150;
+    burst(P.x, P.y, '#ff9a3c', 40, 5, 45, 4); parts.push({type:'ring', x:P.x, y:P.y, r:60, life:30, max:30, color:'255,170,60'});
+    showMsg('Die Phönixfeder rettet ' + HEROES[heroIdx].name + '!', 150); SFX.pickup();
+  }
   if(P.hp <= 0){ P.hp = 0; die(HEROES[heroIdx].name + ' wurde besiegt!'); }
   return true;
 }
@@ -951,7 +989,7 @@ function updatePlayer(){
     const dx = Math.cos(P.face), dy = Math.sin(P.face);
     move(P, dx*7, dy*7);
     parts.push({x:P.x, y:P.y, vx:0, vy:0, life:12, max:12, color:Hh.look.c2 || '#fff', size:5});
-    for(const e of enemies){ if(e.hp > 0 && !P.dashHit.has(e) && dist(P,e) < P.r + e.r + 6){ P.dashHit.add(e); damageEnemy(e, 2 + run.up.special + run.up.dmg, dx*6, dy*6); } }
+    for(const e of enemies){ if(e.hp > 0 && !P.dashHit.has(e) && dist(P,e) < P.r + e.r + 6){ P.dashHit.add(e); damageEnemy(e, 2 + run.up.special + dmgBonus(), dx*6, dy*6); } }
   } else {
     if(P.moving){
       const l = Math.hypot(mx,my); mx /= l; my /= l;
@@ -967,7 +1005,13 @@ function updatePlayer(){
   if(Hh.special !== 'block' && hit('e','k','shift') && P.scd <= 0 && P.dash <= 0) doSpecial(P, Hh, Wp);
 }
 function doAttack(P, Hh, Wp){
-  const fx = Math.cos(P.face), fy = Math.sin(P.face), dmg = Wp.dmg + run.up.dmg;
+  if(hasEq('storm') && ++P.atkN % 4 === 0){
+    let best = null, bd = 300;
+    for(const e of enemies){ if(e.hp > 0){ const d = dist(P,e); if(d < bd && los(P.x,P.y,e.x,e.y)){ bd = d; best = e; } } }
+    if(best){ parts.push({type:'bolt', pts:[{x:P.x, y:P.y}, {x:best.x, y:best.y}], life:14, max:14, color:'255,240,140'});
+      damageEnemy(best, 3 + dmgBonus(), 0, 0); if(best.hp > 0) best.stun = Math.max(best.stun, best.kind === 'boss' ? 8 : 30); tone(1400,300,0.2,'sawtooth',0.05); }
+  }
+  const fx = Math.cos(P.face), fy = Math.sin(P.face), dmg = Wp.dmg + dmgBonus();
   if(Wp.type === 'proj'){
     projs.push({x:P.x+fx*12, y:P.y+fy*12, vx:fx*Wp.speed, vy:fy*Wp.speed, r:Wp.r, dmg, owner:'p', kind:Wp.pkind || 'fire',
                 color:Hh.pc || '#ff9a3c', life:Wp.life, pierce:Wp.pierce || 0, ice:!!Wp.ice, chill:!!Wp.chill, hits:new Set()});
@@ -976,7 +1020,7 @@ function doAttack(P, Hh, Wp){
     meleeHit(Wp.range, Wp.arc, dmg, Wp.kb, Wp.stun || 0);
     P.cd = atkCd(Wp.cd); P.swing = P.swingMax = Wp.swing; SFX[Wp.sfx]();
     if(Wp.slow) shake = Math.max(shake, 3);
-    if(Wp.wave) projs.push({x:P.x+fx*14, y:P.y+fy*14, vx:fx*7, vy:fy*7, r:10, dmg:2+run.up.dmg, owner:'p', kind:'wave', life:42, pierce:3, hits:new Set()});
+    if(Wp.wave) projs.push({x:P.x+fx*14, y:P.y+fy*14, vx:fx*7, vy:fy*7, r:10, dmg:2+dmgBonus(), owner:'p', kind:'wave', life:42, pierce:3, hits:new Set()});
     parts.push({type:'arc', x:P.x, y:P.y, a:P.face, arc:Wp.arc, r:Wp.range - 4, life:Math.max(5, Wp.swing-2), max:Math.max(5, Wp.swing-2), color:Wp.col});
   } else {
     projs.push({x:P.x+fx*12, y:P.y+fy*12, vx:fx*5.5, vy:fy*5.5, r:6, dmg, owner:'p', kind:'bomb', life:34, radius:Wp.radius});
@@ -984,13 +1028,13 @@ function doAttack(P, Hh, Wp){
   }
 }
 function explode(x, y, R, dmg){
-  for(const e of enemies){ const d = Math.hypot(e.x-x, e.y-y) - e.r; if(d < R){ const a = Math.atan2(e.y-y, e.x-x); damageEnemy(e, dmg, Math.cos(a)*7, Math.sin(a)*7); } }
+  for(const e of enemies){ const d = Math.hypot(e.x-x, e.y-y) - e.r; if(d < R){ const a = Math.atan2(e.y-y, e.x-x); damageEnemy(e, dmg, Math.cos(a)*7, Math.sin(a)*7); eqHit(e); } }
   parts.push({type:'ring', x, y, r:R, life:18, max:18, color:'255,170,60'});
   burst(x, y, '#ff9a3c', 24, 4.5, 30, 4); burst(x, y, '#555', 12, 2.5, 40, 5);
   shake = Math.max(shake, 7); noise(0.35, 0.2, 600);
 }
 function doSpecial(P, Hh, Wp){
-  const L = run.up.special, D = run.up.dmg, f = P.face;
+  const L = run.up.special, D = dmgBonus(), f = P.face;
   P.scd = specialCd();
   switch(Hh.special){
     case 'nova': {
@@ -1063,11 +1107,12 @@ function updateTurtle(){
     else floatText(t.x, t.y-18, 'Folge dir!', '#9cff6a');
   }
   if(t.inv > 0) t.inv--;
+  if(hasEq('salad') && t.hp < t.maxhp && ++t.regen >= 600){ t.regen = 0; t.hp++; floatText(t.x, t.y-18, '+1', '#9cff6a'); }
   t.moving = false;
   if(!t.shell){
     const d = dist(t, player);
     if(d > 40){
-      const s = steer(t, player, fieldP), sp = d > 6*T ? 1.9 : 1.6;
+      const s = steer(t, player, fieldP), sp = (d > 6*T ? 1.9 : 1.6) * (hasEq('skates') ? 1.35 : 1);
       move(t, s.x*sp, s.y*sp); t.face = Math.atan2(s.y, s.x); t.anim += 0.18; t.moving = true;
     }
     // Schiggy beißt Gegner, die zu nahe kommen
@@ -1098,6 +1143,11 @@ function updateEnemies(){
   const P = player, t = turtle;
   for(const e of enemies){
     e.anim++; if(e.flash > 0) e.flash--; if(e.hitCd > 0) e.hitCd--;
+    if(e.burn > 0){
+      e.burn--;
+      if(Math.random() < .35) parts.push({x:e.x+rand(-e.r,e.r)*.6, y:e.y-rand(0,e.r), vx:rand(-.3,.3), vy:-1, life:16, max:16, color:Math.random() < .5 ? '#ff7a1a' : '#ffd34d', size:3});
+      if(e.burn % 60 === 0){ damageEnemy(e, 1, 0, 0); if(e.hp <= 0) continue; }
+    }
     if(e.frozen > 0 || e.stun > 0){
       if(e.frozen > 0) e.frozen--; if(e.stun > 0) e.stun--; if(e.slow > 0) e.slow--;
       if(e.kind === 'ghost'){ e.x += e.kx; e.y += e.ky; } else move(e, e.kx, e.ky);
@@ -1177,10 +1227,14 @@ function updateEnemies(){
           const a = Math.atan2(e.y-P.y, e.x-P.x); e.kx += Math.cos(a)*7; e.ky += Math.sin(a)*7; e.stun = 30 + 10*run.up.special;
           if(run.up.special) damageEnemy(e, run.up.special, 0, 0);
           SFX.block(); burst((e.x+P.x)/2, (e.y+P.y)/2, '#fff6a0', 8, 3, 15, 2);
-        } else hurtPlayer(e.dmg, e.x, e.y);
+        } else {
+          hurtPlayer(e.dmg, e.x, e.y);
+          if(hasEq('thorns')){ const a = Math.atan2(e.y-P.y, e.x-P.x); damageEnemy(e, 2, Math.cos(a)*6, Math.sin(a)*6); }
+        }
         e.hitCd = 50;
       } else if(!t.shell && dist(e,t) < e.r + t.r - 2){
         hurtTurtle(e.dmg, e.x, e.y); e.hitCd = 50;
+        if(hasEq('spikes')) damageEnemy(e, 2, 0, 0);
         const a = Math.atan2(e.y-t.y, e.x-t.x); e.kx += Math.cos(a)*3; e.ky += Math.sin(a)*3;
       }
     }
@@ -1230,7 +1284,7 @@ function updateProjs(){
     if(p.owner === 'p'){
       for(const e of enemies){
         if(e.hp > 0 && !(p.hits && p.hits.has(e)) && Math.hypot(p.x-e.x, p.y-e.y) < e.r + p.r){
-          const a = Math.atan2(p.vy, p.vx); damageEnemy(e, p.dmg, Math.cos(a)*4, Math.sin(a)*4);
+          const a = Math.atan2(p.vy, p.vx); damageEnemy(e, p.dmg, Math.cos(a)*4, Math.sin(a)*4); eqHit(e);
           if(p.ice && e.hp > 0) e.frozen = Math.max(e.frozen, e.kind === 'boss' ? 10 : 35);
           if(p.chill && e.hp > 0) e.slow = CHILL_TIME; // Frostbolt: verlangsamt um 30 %
           burst(p.x, p.y, p.kind==='fire' ? (p.color || '#ffb347') : p.kind==='wave' ? '#ffe680' : '#fff6a0', 10, 3, 20);
@@ -1243,7 +1297,7 @@ function updateProjs(){
         if(isBlocked(p.x - p.vx*3, p.y - p.vy*3)){
           // zurückwerfen!
           const a = P.face + rand(-0.15, 0.15), sp = Math.hypot(p.vx,p.vy)*1.4;
-          p.vx = Math.cos(a)*sp; p.vy = Math.sin(a)*sp; p.owner = 'p'; p.dmg = 2 + run.up.dmg + run.up.special; p.life = 120;
+          p.vx = Math.cos(a)*sp; p.vy = Math.sin(a)*sp; p.owner = 'p'; p.dmg = 2 + dmgBonus() + run.up.special; p.life = 120;
           SFX.block(); burst(p.x, p.y, '#fff6a0', 8, 3, 15, 2);
         } else if(P.inv <= 0){ hurtPlayer(p.dmg, p.x-p.vx, p.y-p.vy); p.dead = true; }
       } else if(Math.hypot(p.x-t.x, p.y-t.y) < t.r + p.r){
@@ -1262,7 +1316,8 @@ function updatePickups(){
       if(k.vx || k.vy){ move(Object.assign(k,{r:4}), k.vx, k.vy); k.vx *= 0.9; k.vy *= 0.9; if(Math.abs(k.vx)+Math.abs(k.vy) < 0.05) k.vx = k.vy = 0; }
       if(k.delay > 0){ k.delay--; continue; }
       const d = dist(k, player);
-      if(d < 80){ const sp = 2 + (80-d)/12; k.x += (player.x-k.x)/d*sp; k.y += (player.y-k.y)/d*sp; }
+      const mr = hasEq('magnet') ? 220 : 80;
+      if(d < mr){ const sp = 2 + Math.max(0, 80-d)/12 + (d > 80 ? 3 : 0); k.x += (player.x-k.x)/d*sp; k.y += (player.y-k.y)/d*sp; }
       if(d < 14){ k.dead = true; run.gold++; run.totalGold++; track('gold'); SFX.coin(); floatText(k.x, k.y-12, '+1', '#ffd34d'); }
       continue;
     }
@@ -1301,19 +1356,48 @@ function buyUpgrade(i){
   if(run.up[u.key] >= u.max || run.gold < upCost(u)){ SFX.nope(); shopFlash = -20; return; }
   run.gold -= upCost(u); run.up[u.key]++; SFX.buy(); shopFlash = 20;
 }
-const SHOP = {w:680, rowH:52};
-const shopY0 = () => H/2 - 250;
+function buyEquip(i){
+  const it = EQUIP[i];
+  if(hasEq(it.id) || run.gold < it.cost){ SFX.nope(); shopFlash = -20; return; }
+  run.gold -= it.cost; run.eq.push(it.id); SFX.buy(); shopFlash = 20;
+}
+// Schatzkammer: Reiter „Verbesserungen“ und „Ausrüstung“
+const SHOP = {w:680, rowH:52, top:126};
+const EQG = {cols:5, gap:8, h:58, stride:64};
+EQG.w = (SHOP.w - 32 - (EQG.cols-1)*EQG.gap) / EQG.cols;
+const shopY0 = () => H/2 - 270;
+const shopTabRect = i => [W/2 - SHOP.w/2 + 16 + i*((SHOP.w-32)/2 + 4), shopY0() + 82, (SHOP.w-32)/2 - 4, 32];
+const eqCellRect = i => [W/2 - SHOP.w/2 + 16 + (i % EQG.cols)*(EQG.w + EQG.gap), shopY0() + SHOP.top + Math.floor(i / EQG.cols)*EQG.stride, EQG.w, EQG.h];
+const shopNextRect = () => [W/2 - SHOP.w/2 + 16, shopY0() + SHOP.top + UPGRADES.length*SHOP.rowH, SHOP.w - 32, SHOP.rowH - 8];
+const inRect = (r) => mouse.x > r[0] && mouse.x < r[0]+r[2] && mouse.y > r[1] && mouse.y < r[1]+r[3];
 function updateShop(){
-  const n = UPGRADES.length;
+  const n = UPGRADES.length, m = EQUIP.length, C = EQG.cols;
   if(shopFlash > 0) shopFlash--; else if(shopFlash < 0) shopFlash++;
-  if(hit('arrowup','w')) shopSel = (shopSel + n) % (n+1);
-  if(hit('arrowdown','s')) shopSel = (shopSel + 1) % (n+1);
+  if(hit('tab')) shopTab = 1 - shopTab;
+  if(hit('1')) shopTab = 0; if(hit('2')) shopTab = 1;
   let clicked = false;
-  for(let i=0;i<=n;i++){ const ry = shopY0() + 92 + i*SHOP.rowH;
-    if(mouse.x > W/2-SHOP.w/2+16 && mouse.x < W/2+SHOP.w/2-16 && mouse.y > ry && mouse.y < ry+SHOP.rowH-8){ shopSel = i; if(mouse.click) clicked = true; } }
-  const act = hit('enter',' ') || clicked;
-  if(hit('n','escape') || (act && shopSel === n)){ leaveShop(); return; }
-  if(act) buyUpgrade(shopSel);
+  for(let i=0;i<2;i++) if(mouse.click && inRect(shopTabRect(i))){ shopTab = i; return; }
+  if(shopTab === 0){
+    if(hit('arrowup','w')) shopSel = (shopSel + n) % (n+1);
+    if(hit('arrowdown','s')) shopSel = (shopSel + 1) % (n+1);
+    if(hit('arrowright','d')){ shopTab = 1; return; }
+    for(let i=0;i<=n;i++){ const ry = shopY0() + SHOP.top + i*SHOP.rowH;
+      if(inRect([W/2-SHOP.w/2+16, ry, SHOP.w-32, SHOP.rowH-8])){ shopSel = i; if(mouse.click) clicked = true; } }
+    const act = hit('enter',' ') || clicked;
+    if(hit('n','escape') || (act && shopSel === n)){ leaveShop(); return; }
+    if(act) buyUpgrade(shopSel);
+  } else {
+    // eqSel: 0..m-1 = Raster, m = „Weiter“
+    if(hit('arrowleft','a')){ if(eqSel === m || eqSel % C === 0){ shopTab = 0; return; } eqSel--; }
+    if(hit('arrowright','d') && eqSel < m && eqSel % C < C-1) eqSel++;
+    if(hit('arrowup','w')) eqSel = eqSel === m ? m - C + 2 : eqSel < C ? m : eqSel - C;
+    if(hit('arrowdown','s')) eqSel = eqSel === m ? 2 : eqSel + C >= m ? m : eqSel + C;
+    for(let i=0;i<m;i++) if(inRect(eqCellRect(i))){ eqSel = i; if(mouse.click) clicked = true; }
+    if(inRect(shopNextRect())){ eqSel = m; if(mouse.click) clicked = true; }
+    const act = hit('enter',' ') || clicked;
+    if(hit('n','escape') || (act && eqSel === m)){ leaveShop(); return; }
+    if(act) buyEquip(eqSel);
+  }
 }
 function update(){
   globalTime++;
@@ -1342,7 +1426,7 @@ function update(){
     case 'levelwin':
       stateTimer++; updateParts();
       if(stateTimer > 110){
-        if(levelIdx < LEVELS.length-1){ state = 'shop'; shopSel = 0; }
+        if(levelIdx < LEVELS.length-1){ state = 'shop'; shopSel = 0; eqSel = 0; }
         else { state = 'victory'; stateTimer = 0; }
       }
       break;
@@ -2145,27 +2229,62 @@ function drawUpIcon(g, icon, x, y){
 function drawShop(){
   const g = ctx, n = UPGRADES.length, x0 = W/2 - SHOP.w/2, y0 = shopY0();
   g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect(0, HUD, W, H-HUD);
-  panel(x0, y0, SHOP.w, 92 + (n+1)*SHOP.rowH + 34, .95);
+  panel(x0, y0, SHOP.w, SHOP.top + (n+1)*SHOP.rowH + 34, .95);
   text('Schatzkammer', W/2, y0 + 42, 32, '#ffd34d');
   text(`Level ${levelIdx+1} geschafft! Verbessere ${HEROES[heroIdx].name} und Schiggy für das nächste Gewölbe.`, W/2, y0 + 68, 14, '#cfc4f0', 'center', 'normal');
   // Goldanzeige
   const gc = shopFlash < 0 ? '#ff6b6b' : '#ffd34d';
   drawCoin(g, x0 + SHOP.w - 92, y0 + 34, 10, globalTime*0.05);
   text(String(run.gold), x0 + SHOP.w - 76, y0 + 41, 22, gc, 'left');
-  for(let i=0;i<=n;i++){
-    const ry = y0 + 92 + i*SHOP.rowH, rx = x0 + 16, rw = SHOP.w - 32, rh = SHOP.rowH - 8, sel = i === shopSel;
-    g.fillStyle = sel ? '#2f2648' : '#1d1730'; g.strokeStyle = sel ? '#ffd34d' : '#3a2f52'; g.lineWidth = sel ? 2 : 1;
-    g.beginPath(); g.roundRect(rx, ry, rw, rh, 8); g.fill(); g.stroke();
-    if(i === n){ text('Weiter zum nächsten Level  →', W/2, ry + rh/2 + 6, 18, sel ? '#7fffd4' : '#9ad8c4'); continue; }
-    const u = UPGRADES[i], lvl = run.up[u.key], maxed = lvl >= u.max, cost = upCost(u), afford = run.gold >= cost;
-    drawUpIcon(g, u.icon, rx + 28, ry + rh/2);
-    text(upName(u), rx + 56, ry + 19, 16, '#fff', 'left');
-    text(u.desc(), rx + 56, ry + 36, 13, '#b9aee0', 'left', 'normal');
-    for(let b=0;b<u.max;b++){ g.fillStyle = b < lvl ? '#c9f5a8' : '#3a3150'; g.fillRect(rx + 370 + b*22, ry + rh/2 - 6, 18, 12); }
-    if(maxed) text('MAX', rx + rw - 16, ry + rh/2 + 6, 16, '#c9f5a8', 'right');
-    else { drawCoin(g, rx + rw - 70, ry + rh/2, 8); text(String(cost), rx + rw - 56, ry + rh/2 + 6, 17, afford ? '#ffd34d' : '#7a6a50', 'left'); }
+  // Reiter
+  ['Verbesserungen', `Ausrüstung  ${run.eq.length}/${EQUIP.length}`].forEach((label, i) => {
+    const [tx, ty, tw, th] = shopTabRect(i), on = shopTab === i;
+    g.fillStyle = on ? '#3a2f5c' : '#1d1730'; g.strokeStyle = on ? '#ffd34d' : '#3a2f52'; g.lineWidth = on ? 2 : 1;
+    g.beginPath(); g.roundRect(tx, ty, tw, th, 8); g.fill(); g.stroke();
+    text(label, tx + tw/2, ty + 22, 16, on ? '#ffd34d' : '#9a90b8');
+  });
+  const cy = y0 + SHOP.top;
+  if(shopTab === 0){
+    for(let i=0;i<n;i++){
+      const ry = cy + i*SHOP.rowH, rx = x0 + 16, rw = SHOP.w - 32, rh = SHOP.rowH - 8, sel = i === shopSel;
+      g.fillStyle = sel ? '#2f2648' : '#1d1730'; g.strokeStyle = sel ? '#ffd34d' : '#3a2f52'; g.lineWidth = sel ? 2 : 1;
+      g.beginPath(); g.roundRect(rx, ry, rw, rh, 8); g.fill(); g.stroke();
+      const u = UPGRADES[i], lvl = run.up[u.key], maxed = lvl >= u.max, cost = upCost(u), afford = run.gold >= cost;
+      drawUpIcon(g, u.icon, rx + 28, ry + rh/2);
+      text(upName(u), rx + 56, ry + 19, 16, '#fff', 'left');
+      text(u.desc(), rx + 56, ry + 36, 13, '#b9aee0', 'left', 'normal');
+      for(let b=0;b<u.max;b++){ g.fillStyle = b < lvl ? '#c9f5a8' : '#3a3150'; g.fillRect(rx + 370 + b*22, ry + rh/2 - 6, 18, 12); }
+      if(maxed) text('MAX', rx + rw - 16, ry + rh/2 + 6, 16, '#c9f5a8', 'right');
+      else { drawCoin(g, rx + rw - 70, ry + rh/2, 8); text(String(cost), rx + rw - 56, ry + rh/2 + 6, 17, afford ? '#ffd34d' : '#7a6a50', 'left'); }
+    }
+  } else {
+    for(let i=0;i<EQUIP.length;i++){
+      const it = EQUIP[i], [rx, ry, rw, rh] = eqCellRect(i), sel = i === eqSel, own = hasEq(it.id), afford = run.gold >= it.cost;
+      g.fillStyle = own ? '#1f3a2a' : sel ? '#2f2648' : '#1d1730'; g.strokeStyle = sel ? '#ffd34d' : own ? '#6cd04a' : '#3a2f52'; g.lineWidth = sel ? 2 : 1;
+      g.beginPath(); g.roundRect(rx, ry, rw, rh, 8); g.fill(); g.stroke();
+      g.globalAlpha = own || afford ? 1 : 0.55;
+      g.font = '24px sans-serif'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText(it.icon, rx + 22, ry + 30);
+      if(own) text('✓', rx + rw - 12, ry + 24, 18, '#9cff6a', 'right');
+      else { drawCoin(g, rx + rw - 38, ry + 16, 6); text(String(it.cost), rx + rw - 29, ry + 21, 14, afford ? '#ffd34d' : '#7a6a50', 'left'); }
+      let fs = 12; g.font = `bold ${fs}px "Trebuchet MS", sans-serif`;
+      while(g.measureText(it.name).width > rw - 10 && fs > 9){ fs--; g.font = `bold ${fs}px "Trebuchet MS", sans-serif`; }
+      text(it.name, rx + rw/2, ry + rh - 9, fs, own ? '#c9f5a8' : '#fff');
+      g.globalAlpha = 1;
+    }
+    // Beschreibung des gewählten Teils
+    const dy = cy + 4*EQG.stride, it = EQUIP[eqSel];
+    if(it){
+      const own = hasEq(it.id);
+      text(it.icon + '  ' + it.name, W/2, dy + 18, 17, '#ffd34d');
+      text(own ? it.desc + '  (gekauft)' : it.desc, W/2, dy + 40, 14, own ? '#c9f5a8' : '#cfc4f0', 'center', 'normal');
+    } else text('Jedes Teil gibt es einmal und es gilt für den ganzen Durchlauf.', W/2, dy + 30, 14, '#9a90b8', 'center', 'normal');
   }
-  text('↑ ↓ wählen  ·  Enter / Klick kaufen  ·  N weiter', W/2, y0 + 92 + (n+1)*SHOP.rowH + 18, 13, '#9a90b8', 'center', 'normal');
+  // Weiter
+  const [nx, ny, nw, nh] = shopNextRect(), nsel = shopTab === 0 ? shopSel === n : eqSel === EQUIP.length;
+  g.fillStyle = nsel ? '#2f2648' : '#1d1730'; g.strokeStyle = nsel ? '#ffd34d' : '#3a2f52'; g.lineWidth = nsel ? 2 : 1;
+  g.beginPath(); g.roundRect(nx, ny, nw, nh, 8); g.fill(); g.stroke();
+  text('Weiter zum nächsten Level  →', W/2, ny + nh/2 + 6, 18, nsel ? '#7fffd4' : '#9ad8c4');
+  text('Tab / Klick: Reiter wechseln  ·  Pfeile wählen  ·  Enter / Klick kaufen  ·  N weiter', W/2, ny + nh + 26, 13, '#9a90b8', 'center', 'normal');
 }
 
 function drawVictory(){
